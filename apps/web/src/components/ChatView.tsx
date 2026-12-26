@@ -7,6 +7,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { resolveThreadOrigin } from "@t3tools/client-runtime/thread-origin";
 import { useThreadTitle } from "../state/threadTitles";
+import { openDecisionPrompt } from "./chat/decisionOptions";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -357,6 +358,7 @@ import {
   useThreadNodes,
   useThreadStructureValue,
   useQuietThreadProjection,
+  useLiveThreadVisibleTurnItemsValue,
   useQuietThreadVisibleTurnItemsValue,
   useThreadUpdatedAt,
   useThreadLastVisitedAt,
@@ -791,6 +793,11 @@ export default function ChatView(props: ChatViewProps) {
   const serverCompactionRows = useQuietThreadVisibleTurnItemsValue(
     routeThreadDetailRef,
     selectCompactionRows,
+  );
+  // Read live: the quiet rows leave out the text of replies, which is where the decisions are.
+  const decisionPrompt = useLiveThreadVisibleTurnItemsValue(
+    routeThreadDetailRef,
+    openDecisionPrompt,
   );
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
   const loadOldestTimelineHistory = (signal: AbortSignal) => {
@@ -4558,6 +4565,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThread={activeThread}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
                                 readPromptHistory={readPromptHistoryStable}
+                                decisionPrompt={decisionPrompt}
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState
                                 }

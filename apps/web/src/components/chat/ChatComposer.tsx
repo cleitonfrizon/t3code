@@ -296,6 +296,9 @@ import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { FileLinkOpenerContext } from "../files/fileLinkOpener";
 import { openFileLinkFromChat } from "../files/FilePreviewDialog";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import { ComposerDecisionCountdown, ComposerDecisionPanel } from "./ComposerDecisionPanel";
+import type { DecisionPrompt } from "./decisionOptions";
+import { cancelDecisionSend, scheduleDecisionSend, useDecisionSendStore } from "./decisionSend";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
@@ -540,6 +543,8 @@ export interface ChatComposerProps {
   activeThread: Thread | undefined;
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
   readPromptHistory: () => ComposerPromptHistory;
+  /** The decisions the last reply left open, offered as buttons. */
+  decisionPrompt: DecisionPrompt | null;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
 
@@ -750,6 +755,13 @@ function createComposerCitationVoiceDraft(input: {
   };
 }
 
+/** The draft's text, or null once it holds anything a decision did not put there. */
+function readTextOnlyDraft(target: ScopedThreadRef | DraftId): string | null {
+  const live = resolveLiveComposerDraftTarget(target);
+  const draft = live === null ? null : useComposerDraftStore.getState().getComposerDraft(live);
+  return draft && !composerDraftHasUserContent({ ...draft, prompt: "" }) ? draft.prompt : null;
+}
+
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
   const m = useMessages();
@@ -772,6 +784,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThread,
     activeThreadRuns,
     readPromptHistory,
+    decisionPrompt,
     forceExpandedOnMobile,
     projectSelectionRequired,
     phase,
@@ -3345,6 +3358,90 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? promptSuggestion
       : null;
 
+  /** What can change during a countdown and turn its answer into an answer to something else. */
+  const readDecisionContext = () => {
+    const shell = readThreadShell(routeThreadRef);
+    return {
+      requestPending: shell !== null && (shell.hasPendingApprovals || shell.hasPendingUserInput),
+      latestUserMessageAt: shell?.latestUserMessageAt ?? null,
+    };
+  };
+  // An answer goes out from here while this thread is open, or through the send captured on the click.
+  const sendLiveDecision = useStableCallback((targetKey: string) => {
+    if (!composerMountedRef.current || composerDraftTargetKey !== targetKey) return false;
+    // A question or an approval took the composer meanwhile: sending now would answer or decline it.
+    // The answer stays in the message draft.
+    if (!activePendingProgress && !isComposerApprovalState && !isEditingQueuedMessage) {
+      submitComposer();
+    }
+    return true;
+  });
+  const pendingDecision = useDecisionSendStore(
+    (state) => state.pendingByTargetKey[composerDraftTargetKey],
+  );
+  const decisionsDismissed = useDecisionSendStore(
+    (state) =>
+      decisionPrompt !== null && state.dismissedMessageIds.includes(decisionPrompt.messageId),
+  );
+  const offeredDecisions =
+    phase !== "running" &&
+    phase !== "connecting" &&
+    canOperateThread &&
+    !isSendBusy &&
+    !composerSendHeld &&
+    !voiceInputActive &&
+    !isComposerApprovalState &&
+    !activePendingProgress &&
+    !isEditingQueuedMessage &&
+    !decisionsDismissed &&
+    !composerDraftHasUserContent(composerDraft)
+      ? decisionPrompt
+      : null;
+  const completeDecision = (text: string) => {
+    applyPromptReplacement(0, promptRef.current.length, `${text} `);
+  };
+  const sendDecision = (text: string) => {
+    if (!applyPromptReplacement(0, promptRef.current.length, text)) return;
+    const targetKey = composerDraftTargetKey;
+    const draftTarget = composerDraftTarget;
+    const detachedSend = captureDetachedSend?.() ?? null;
+    const sendContext = composerRef.current?.getSendContext() ?? null;
+    const contextAtClick = readDecisionContext();
+    const dispatchMode = resolveComposerDispatchMode({
+      running: false,
+      alternateModifier: false,
+      activeTurnDefault: followUpBehavior,
+      canSteer,
+    });
+    scheduleDecisionSend({
+      targetKey,
+      text,
+      readDraftText: () => readTextOnlyDraft(draftTarget),
+      subscribeToDraft: (listener) => useComposerDraftStore.subscribe(listener),
+      send: () => {
+        const context = readDecisionContext();
+        if (
+          context.requestPending ||
+          context.latestUserMessageAt !== contextAtClick.latestUserMessageAt
+        ) {
+          return;
+        }
+        if (sendLiveDecision(targetKey) || !detachedSend || !sendContext) return;
+        detachedSend(undefined, dispatchMode, undefined, undefined, {
+          prompt: text,
+          sendContext: { ...sendContext, prompt: text },
+        });
+      },
+    });
+  };
+  const undoDecision = () => {
+    if (!cancelDecisionSend(composerDraftTargetKey)) return false;
+    // While a question has the editor, its text is the reply to that question, not this answer.
+    if (activePendingProgress) setComposerDraftPrompt(composerDraftTarget, "");
+    else applyPromptReplacement(0, promptRef.current.length, "");
+    return true;
+  };
+
   const canRecallPromptHistory = useStableCallback(
     (targetKey: string, edge: "start" | "end") =>
       composerDraftTargetKey === targetKey &&
@@ -3358,6 +3455,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
 
   const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem?: boolean) => {
+    if (key === "Escape" && !event.isComposing && undoDecision()) return true;
     if (key === "Escape" && composerSendHeld && !event.isComposing) {
       cancelHeldSend();
       return true;
@@ -5066,14 +5164,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onSubmit={submitComposerStable}
       onKeyDown={(event) => {
         if (
-          event.key === "Escape" &&
-          composerSendHeld &&
-          !event.defaultPrevented &&
-          !event.nativeEvent.isComposing
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          !(composerSendHeld || pendingDecision)
         ) {
-          event.preventDefault();
-          cancelHeldSend();
+          return;
         }
+        event.preventDefault();
+        if (!undoDecision()) cancelHeldSend();
       }}
       onFocusCapture={(event) => {
         const activeElement = event.target;
@@ -5157,6 +5256,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       onDismiss={onDismissActivePendingUserInput}
                     />
                   </FileLinkOpenerContext>
+                ) : null}
+              </ComposerBanner.Root>
+            </ComposerBanner.Attachment>
+          ) : pendingDecision || offeredDecisions ? (
+            <ComposerBanner.Attachment>
+              <ComposerBanner.Root variant="info">
+                {pendingDecision ? (
+                  <ComposerDecisionCountdown pending={pendingDecision} onUndo={undoDecision} />
+                ) : offeredDecisions ? (
+                  <ComposerDecisionPanel
+                    prompt={offeredDecisions}
+                    onSend={sendDecision}
+                    onComplete={completeDecision}
+                  />
                 ) : null}
               </ComposerBanner.Root>
             </ComposerBanner.Attachment>

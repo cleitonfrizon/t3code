@@ -364,6 +364,22 @@ export function useQuietThreadVisibleTurnItemsValue<A>(
   );
 }
 
+/**
+ * `select(rows)` over the live rows, streamed text included. It runs on each streamed word, so it
+ * must be cheap and return the same object while its answer holds: only a new one renders.
+ */
+export function useLiveThreadVisibleTurnItemsValue<A>(
+  ref: ScopedThreadRef | null,
+  select: (rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => A,
+): A {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
+      : environmentThreadDetails.visibleTurnItemsAtom(ref),
+    select,
+  );
+}
+
 const EMPTY_THREAD_NODES: ThreadStructure["nodes"] = Object.freeze([]);
 const selectThreadNodes = (thread: EnvironmentThreadStructure | null) =>
   thread?.projection.nodes ?? EMPTY_THREAD_NODES;
