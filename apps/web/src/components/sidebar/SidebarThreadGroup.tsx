@@ -20,14 +20,17 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { observeResize } from "~/lib/observeResize";
+import { contextMenuSourceOf } from "../../contextMenuSource";
+import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useUiStateStore } from "../../uiStateStore";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { T, useGT, useMessages } from "gt-react";
@@ -255,7 +258,10 @@ export function SidebarThreadGroup(props: {
   draggable: boolean;
   /** The drag left the list, so the heading stays in place. */
   contextDrag: boolean;
-  onToggle: () => void;
+  /** A plain click folds the group; a modifier click selects its threads. */
+  onHeadingClick: (event: ReactMouseEvent, outline: Outline) => void;
+  /** Right click on a heading whose threads are all selected acts on the whole selection. */
+  onSelectionContextMenu: (position: { x: number; y: number }, source: ContextMenuSource) => void;
   onSettle: () => void;
   timestampFormat: TimestampFormat;
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
@@ -270,6 +276,11 @@ export function SidebarThreadGroup(props: {
   const { group, active, collapsed, members, id, section } = props.outline;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
+  const selected = useThreadSelectionStore((state) =>
+    members.every((t) =>
+      state.selectedThreadKeys.has(scopedThreadKey(scopeThreadRef(t.environmentId, t.id))),
+    ),
+  );
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
@@ -374,11 +385,15 @@ export function SidebarThreadGroup(props: {
         if (!event.currentTarget.contains(event.target as Node)) return;
         const bounds = event.currentTarget.getBoundingClientRect();
         // The keyboard menu key reports no pointer position.
-        setMenuPoint(
+        const point =
           event.clientX === 0 && event.clientY === 0
             ? { x: bounds.left, y: bounds.bottom }
-            : { x: event.clientX, y: event.clientY },
-        );
+            : { x: event.clientX, y: event.clientY };
+        if (selected) {
+          props.onSelectionContextMenu(point, contextMenuSourceOf(event));
+          return;
+        }
+        setMenuPoint(point);
         prepareMenu();
         setMenuOpen(true);
       }}
@@ -390,13 +405,15 @@ export function SidebarThreadGroup(props: {
           section === "active" || section === "pinned" ? undefined : `shelf:${section}`
         }
         aria-expanded={!collapsed}
-        onClick={props.onToggle}
+        onClick={(event) => props.onHeadingClick(event, props.outline)}
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           active
             ? "text-sidebar-foreground"
             : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
+          selected &&
+            "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70",
         )}
       >
         <ChevronDownIcon

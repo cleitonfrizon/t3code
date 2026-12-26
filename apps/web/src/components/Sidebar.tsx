@@ -1115,6 +1115,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
+  const toggleThreadGroup = useThreadSelectionStore((s) => s.toggleThreadGroup);
+  const rangeSelectToThreadGroup = useThreadSelectionStore((s) => s.rangeSelectToThreadGroup);
   const acknowledgeWoke = useMarkThreadVisited();
   // A Settings or Usage modal keeps the thread behind it current.
   const routeTarget = useShownThreadRouteTarget().shownTarget;
@@ -1863,23 +1865,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
+  const readVisibleOpenThreadKey = () =>
+    routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
+      ? routeRowThreadKey
+      : null;
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
     if (isSidebarNestedLinkClick(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
     const isModClick = isMac ? event.metaKey : event.ctrlKey;
     const threadKey = scopedThreadKey(threadRef);
-    const openThreadKey =
-      routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
-        ? routeRowThreadKey
-        : null;
     if (isModClick) {
       event.preventDefault();
-      toggleThreadSelection(threadKey, openThreadKey);
+      toggleThreadSelection(threadKey, readVisibleOpenThreadKey());
       return;
     }
     if (event.shiftKey) {
       event.preventDefault();
-      rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
+      // The anchor can sit in a collapsed group, and collapsed groups in between are selected whole.
+      rangeSelectTo(threadKey, allOrderedThreadKeys, readVisibleOpenThreadKey());
       return;
     }
     // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
@@ -1917,6 +1920,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     doc.addEventListener("pointerdown", disarm, true);
   };
   const handleThreadClickStable = useStableCallback(handleThreadClick);
+  const handleGroupHeadingClick = (
+    event: ReactMouseEvent,
+    outline: Parameters<typeof SidebarThreadGroup>[0]["outline"],
+  ) => {
+    const isModClick = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
+    const groupThreadKeys = outline.members.map(threadShellKey);
+    if (isModClick) toggleThreadGroup(groupThreadKeys);
+    else if (event.shiftKey)
+      rangeSelectToThreadGroup(groupThreadKeys, allOrderedThreadKeys, readVisibleOpenThreadKey());
+    else toggleGroup(outline.section, outline.group.id);
+  };
 
   // Snapshot navigation before partition mutation; background parks use a null plan.
   const planForwardNavigation = (
@@ -4243,7 +4257,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               for (const member of outline.members)
                                 attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
                             }}
-                            onToggle={() => toggleGroup(outline.section, outline.group.id)}
+                            onHeadingClick={handleGroupHeadingClick}
+                            onSelectionContextMenu={(position, source) =>
+                              void handleMultiSelectContextMenu(position, source)
+                            }
                             onSettle={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
                               if (outline.section === "settled") {

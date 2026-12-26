@@ -16,6 +16,14 @@ interface ThreadSelectionStore extends ThreadSelectionState {
     orderedThreadKeys: readonly string[],
     openThreadKey?: string | null,
   ) => void;
+  /** Selects all of a group's threads, or deselects them when all are selected. */
+  toggleThreadGroup: (groupThreadKeys: readonly string[]) => void;
+  /** Extends the selection from its anchor over all of a group's threads. */
+  rangeSelectToThreadGroup: (
+    groupThreadKeys: readonly string[],
+    orderedThreadKeys: readonly string[],
+    openThreadKey?: string | null,
+  ) => void;
   clearSelection: () => void;
   removeFromSelection: (threadKeys: readonly string[]) => void;
   hasSelection: () => boolean;
@@ -83,6 +91,41 @@ export const useThreadSelectionStore = create<ThreadSelectionStore>((set, get) =
         anchorThreadKey: anchor,
         rangeThreadKeys: new Set(added),
       };
+    });
+  },
+
+  toggleThreadGroup: (groupThreadKeys) => {
+    set((state) => {
+      const next = new Set(state.selectedThreadKeys);
+      if (groupThreadKeys.every((key) => next.has(key))) {
+        for (const key of groupThreadKeys) next.delete(key);
+        const anchorLeft =
+          state.anchorThreadKey !== null && groupThreadKeys.includes(state.anchorThreadKey);
+        return {
+          selectedThreadKeys: next,
+          anchorThreadKey: anchorLeft ? null : state.anchorThreadKey,
+        };
+      }
+      for (const key of groupThreadKeys) next.add(key);
+      return { selectedThreadKeys: next, anchorThreadKey: groupThreadKeys[0] ?? null };
+    });
+  },
+
+  rangeSelectToThreadGroup: (groupThreadKeys, orderedThreadKeys, openThreadKey = null) => {
+    set((state) => {
+      const next = new Set([...state.selectedThreadKeys, ...groupThreadKeys]);
+      const anchor = state.selectedThreadKeys.size === 0 ? openThreadKey : state.anchorThreadKey;
+      const anchorIndex = anchor === null ? -1 : orderedThreadKeys.indexOf(anchor);
+      const groupIndexes = groupThreadKeys
+        .map((key) => orderedThreadKeys.indexOf(key))
+        .filter((index) => index !== -1);
+      if (anchorIndex === -1 || groupIndexes.length === 0) {
+        return { selectedThreadKeys: next, anchorThreadKey: groupThreadKeys[0] ?? null };
+      }
+      const start = Math.min(anchorIndex, ...groupIndexes);
+      const end = Math.max(anchorIndex, ...groupIndexes);
+      for (const key of orderedThreadKeys.slice(start, end + 1)) next.add(key);
+      return { selectedThreadKeys: next, anchorThreadKey: anchor };
     });
   },
 
