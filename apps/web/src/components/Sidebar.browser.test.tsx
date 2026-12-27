@@ -54,6 +54,8 @@ import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
+import { useDecisionSendStore } from "./chat/decisionSend";
+import { decisionTurn, useOpenDecisionStore } from "./sidebar/openDecisions";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
@@ -1802,5 +1804,79 @@ describe("sidebar thread project name", () => {
     await expect
       .element(screen.getByRole("button", { name: "Thread 0, storefront" }))
       .toBeInTheDocument();
+  });
+});
+
+describe("sidebar open decisions", () => {
+  it("marks the row and its folded group until the decision is answered or dismissed", async () => {
+    using stack = new DisposableStack();
+    const foldedKey = "t3code:sidebar:collapsed-groups";
+    const folded = window.localStorage.getItem(foldedKey);
+    stack.defer(() =>
+      folded === null
+        ? window.localStorage.removeItem(foldedKey)
+        : window.localStorage.setItem(foldedKey, folded),
+    );
+    window.localStorage.removeItem(foldedKey);
+    stack.defer(() => {
+      useOpenDecisionStore.setState({ readings: {} });
+      useDecisionSendStore.setState({ dismissedMessageIds: [] });
+    });
+    const proj = project("t3code");
+    const thread = (id: string, grouped: boolean) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(id),
+        projectId: proj.id,
+        title: id,
+        ...(grouped ? { group: { id: "decisions", name: "Decisions group" } } : {}),
+      });
+    const threads = [thread("single", false), thread("member-1", true), thread("member-2", true)];
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    const reading = (index: number, messageId: string | null) => {
+      const target = threads[index]!;
+      return {
+        [scopedThreadKey(scopeThreadRef(target.environmentId, target.id))]: {
+          turn: decisionTurn(target),
+          messageId,
+        },
+      };
+    };
+    useOpenDecisionStore.setState({
+      readings: { ...reading(0, "reply-0"), ...reading(1, null), ...reading(2, "reply-2") },
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const row = (id: string) =>
+      screen.container.querySelector<HTMLElement>(`[data-thread-item="local:${id}"]`);
+    const heading = screen.container.querySelector<HTMLButtonElement>(
+      'button[data-sidebar-row="group:active:decisions"]',
+    )!;
+    await expect.poll(() => row("single")?.textContent).toContain("Decision");
+    expect(row("member-1")!.querySelector(".text-warning-foreground")).toBeNull();
+    expect(row("member-2")!.querySelector(".text-warning-foreground")).not.toBeNull();
+
+    await userEvent.click(heading);
+    await expect.poll(() => heading.querySelector(".sr-only")?.textContent).toBe("Decision");
+
+    useDecisionSendStore.setState({ dismissedMessageIds: ["reply-2"] });
+    await expect.poll(() => heading.querySelector(".text-warning-foreground")).toBeNull();
+    expect(row("single")!.textContent).toContain("Decision");
+
+    useOpenDecisionStore.setState({
+      readings: {
+        "local:single": { turn: "an earlier turn", messageId: "reply-0" },
+        ...reading(1, null),
+        ...reading(2, null),
+      },
+    });
+    await expect.poll(() => row("single")!.textContent).not.toContain("Decision");
   });
 });

@@ -92,6 +92,7 @@ import {
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
+import { useOpenDecision } from "./openDecisions";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -710,6 +711,7 @@ const TOP_STATUS_ICONS = {
   working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
   input: CircleHelpFilledIcon,
+  decision: CircleHelpFilledIcon,
   action: UserAlertFilledIcon,
   request: UserFilledIcon,
   approval: ShieldAlertFilledIcon,
@@ -738,8 +740,17 @@ export function resolveThreadStatusPresentation(
     readonly goal: boolean;
     readonly woke: boolean;
     readonly unread: boolean;
+    /** The last reply asks the user to decide, in text the server does not track. */
+    readonly decision: boolean;
   },
 ) {
+  if (input.decision) {
+    return {
+      label: gt({ context: "thread status: the last reply asks the user to decide" })`Decision`,
+      icon: "decision" as const,
+      className: "text-warning-foreground",
+    };
+  }
   return input.status === "preparing" || input.status === "working"
     ? {
         label:
@@ -817,6 +828,7 @@ export function resolveSidebarThreadStatus(
   lastVisitedAt: string | undefined,
   wokeAt: string | null,
   gt: ReturnType<typeof useGT>,
+  decision: boolean,
 ) {
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
@@ -843,6 +855,7 @@ export function resolveSidebarThreadStatus(
           goal: thread.goal?.status === "active",
           woke: isWoke,
           unread: isUnread,
+          decision,
         });
   return { status, topStatus, isWoke, isUnread };
 }
@@ -856,7 +869,7 @@ export function ThreadTopStatusLabel(props: {
   const durationStart =
     status === "preparing" || status === "working"
       ? resolveWorkingStartedAt(thread)
-      : status === "waiting"
+      : status === "waiting" && topStatus.icon !== "decision"
         ? (thread.latestRun?.completedAt ?? null)
         : null;
   return (
@@ -1121,19 +1134,29 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
+  // Snoozed and settled threads were set aside, so their decisions stay quiet.
+  const setAside = props.section === "snoozed" || props.section === "settled";
+  const hasDecision = useOpenDecision(
+    thread,
+    resolveThreadListRowStatus({ ...thread, lastVisitedAt }),
+    leaseLiveStatus && !setAside,
+  );
   const { isUnread, status, isWoke, topStatus } = resolveSidebarThreadStatus(
     thread,
     lastVisitedAt,
     props.wokeAt,
     gt,
+    hasDecision && !setAside,
   );
-  const shouldRecede = shouldRecedeThreadListRow({
-    status,
-    isUnread,
-    isWoke,
-    isActive: props.isActive,
-    isSelected,
-  });
+  const shouldRecede =
+    topStatus?.icon !== "decision" &&
+    shouldRecedeThreadListRow({
+      status,
+      isUnread,
+      isWoke,
+      isActive: props.isActive,
+      isSelected,
+    });
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({

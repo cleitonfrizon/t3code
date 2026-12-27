@@ -1,10 +1,15 @@
 import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
+
+import { createMemoryStorage, resolveStorage } from "~/lib/storage";
 
 import type { DecisionChoice } from "./decisionOptions";
 
 /** Long enough to notice a wrong click, short enough to stay out of the way. */
 export const DECISION_SEND_DELAY_MS = 3_000;
 const MAX_REMEMBERED_MESSAGES = 100;
+/** Forgetting one brings its thread's mark back in the sidebar, so these last longer. */
+const MAX_DISMISSED_MESSAGES = 1_000;
 
 export interface PendingDecisionSend {
   readonly text: string;
@@ -18,11 +23,31 @@ interface DecisionSendState {
   readonly dismissedMessageIds: ReadonlyArray<string>;
 }
 
-export const useDecisionSendStore = create<DecisionSendState>(() => ({
-  pendingByTargetKey: {},
-  choicesByMessageId: {},
-  dismissedMessageIds: [],
-}));
+export const useDecisionSendStore = create<DecisionSendState>()(
+  persist(
+    (): DecisionSendState => ({
+      pendingByTargetKey: {},
+      choicesByMessageId: {},
+      dismissedMessageIds: [],
+    }),
+    {
+      name: "t3code:dismissed-decisions:v1",
+      storage: createJSONStorage(() =>
+        resolveStorage(typeof window === "undefined" ? createMemoryStorage() : window.localStorage),
+      ),
+      partialize: ({ dismissedMessageIds }) => ({ dismissedMessageIds }),
+      merge: (persisted, current) => {
+        const saved = (persisted as { dismissedMessageIds?: unknown } | null)?.dismissedMessageIds;
+        return {
+          ...current,
+          dismissedMessageIds: Array.isArray(saved)
+            ? saved.filter((id): id is string => typeof id === "string")
+            : [],
+        };
+      },
+    },
+  ),
+);
 
 const cancels = new Map<string, () => void>();
 
@@ -96,6 +121,6 @@ export function toggleDecisionChoice(
 
 export function dismissDecisions(messageId: string): void {
   useDecisionSendStore.setState((state) => ({
-    dismissedMessageIds: [...state.dismissedMessageIds, messageId].slice(-MAX_REMEMBERED_MESSAGES),
+    dismissedMessageIds: [...state.dismissedMessageIds, messageId].slice(-MAX_DISMISSED_MESSAGES),
   }));
 }
