@@ -55,6 +55,7 @@ import {
   animateSidebarLayoutChanges,
   resolveThreadLastVisitedAt,
   type SidebarSection,
+  useSidebarRowSubscriptionLease,
 } from "../Sidebar.logic";
 import {
   SIDEBAR_GROUP_DRAG_OFFSET,
@@ -64,6 +65,8 @@ import {
   TopStatusIcon,
   resolveThreadStatusPresentation,
 } from "./SidebarThreadRow";
+import { useDecisionSendStore } from "../chat/decisionSend";
+import { hasOpenDecision, OpenDecisionWatch, useOpenDecisionStore } from "./openDecisions";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -104,27 +107,47 @@ const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
   working: 4,
   waiting: 5,
 };
+const DECISION_RANK = 2;
 const UNREAD_DONE_RANK = 6;
+
+const withLastVisit = (
+  thread: Thread,
+  localLastVisitedAtById: Readonly<Record<string, string>>,
+) => ({
+  ...thread,
+  lastVisitedAt: resolveThreadLastVisitedAt(
+    thread.lastVisitedAt,
+    localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
+  ),
+});
 
 /** The status of the member whose row status is most urgent, or null when none has one. */
 function resolveHeadingStatus(
   members: readonly Thread[],
   localLastVisitedAtById: Readonly<Record<string, string>>,
+  waitsOnDecision: (thread: Thread, status: ThreadListStatus) => boolean,
 ) {
-  let best: { status: ThreadListStatus; unread: boolean; goal: boolean; rank: number } | null =
-    null;
+  let best: {
+    status: ThreadListStatus;
+    unread: boolean;
+    goal: boolean;
+    decision: boolean;
+    rank: number;
+  } | null = null;
   for (const thread of members) {
-    const lastVisitedAt = resolveThreadLastVisitedAt(
-      thread.lastVisitedAt,
-      localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
-    );
-    const row = { ...thread, lastVisitedAt };
+    const row = withLastVisit(thread, localLastVisitedAtById);
     const status = resolveThreadListRowStatus(row);
     const unread = status === "ready" && hasUnseenCompletion(row);
-    const rank =
-      status === "ready" ? (unread ? UNREAD_DONE_RANK : undefined) : HEADING_STATUS_RANK[status];
+    const decision = waitsOnDecision(thread, status);
+    const rank = decision
+      ? DECISION_RANK
+      : status === "ready"
+        ? unread
+          ? UNREAD_DONE_RANK
+          : undefined
+        : HEADING_STATUS_RANK[status];
     if (rank !== undefined && (best === null || rank < best.rank)) {
-      best = { status, unread, goal: thread.goal?.status === "active", rank };
+      best = { status, unread, goal: thread.goal?.status === "active", decision, rank };
     }
   }
   return best;
@@ -327,8 +350,18 @@ export function SidebarThreadGroup(props: {
   const localLastVisitedAtById = useUiStateStore((state) =>
     collapsed ? state.threadLastVisitedAtById : null,
   );
+  // Unfolded, each row reads its own. Snoozed and settled groups were set aside.
+  const readsDecisions = !snoozed && !settled;
+  const { leaseLiveStatus, rowRef: leaseRowRef } = useSidebarRowSubscriptionLease(false);
+  const readings = useOpenDecisionStore((state) => state.readings);
+  const dismissedMessageIds = useDecisionSendStore((state) => state.dismissedMessageIds);
   const headingStatus = localLastVisitedAtById
-    ? resolveHeadingStatus(members, localLastVisitedAtById)
+    ? resolveHeadingStatus(
+        members,
+        localLastVisitedAtById,
+        (thread, memberStatus) =>
+          readsDecisions && hasOpenDecision(thread, memberStatus, readings, dismissedMessageIds),
+      )
     : null;
   const status = headingStatus
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
@@ -359,7 +392,14 @@ export function SidebarThreadGroup(props: {
   }, [members, node, offset]);
   return (
     <li
-      ref={setNodeRef}
+      ref={(row) => {
+        setNodeRef(row);
+        const releaseLease = leaseRowRef(row);
+        return () => {
+          setNodeRef(null);
+          releaseLease?.();
+        };
+      }}
       // The gap above is padding: the drag preview sums row heights and ignores margins.
       className={cn(
         "group/thread-group relative flex h-9 shrink-0 list-none items-center pt-1",
@@ -398,6 +438,15 @@ export function SidebarThreadGroup(props: {
         setMenuOpen(true);
       }}
     >
+      {localLastVisitedAtById !== null && readsDecisions && leaseLiveStatus
+        ? members.map((thread) => (
+            <OpenDecisionWatch
+              key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
+              thread={thread}
+              status={resolveThreadListRowStatus(withLastVisit(thread, localLastVisitedAtById))}
+            />
+          ))
+        : null}
       <button
         type="button"
         data-sidebar-row={id}

@@ -7,7 +7,8 @@ import {
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadSearchRecency } from "@t3tools/client-runtime/state/thread-search";
-import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { movedThreadCopyKeys } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
@@ -43,6 +44,7 @@ import {
 import { textDirection } from "~/textDirection";
 import { useUiStateStore } from "../../uiStateStore";
 import { useProjectLookups } from "../CommandPaletteLookups";
+import { useDecisionSendStore } from "../chat/decisionSend";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { resolveThreadLastVisitedAt, threadShortcutContext } from "../Sidebar.logic";
@@ -53,6 +55,7 @@ import {
   ThreadTopStatusLabel,
   type SidebarProviderEntry,
 } from "../sidebar/SidebarThreadRow";
+import { hasOpenDecision, useOpenDecisionStore } from "../sidebar/openDecisions";
 import { CommandFooter, CommandListHeading, CommandOverlayPopup } from "../ui/command";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -407,8 +410,22 @@ function RecentThreadRow(props: {
   });
   const gt = useGT();
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
+  const decisionReadings = useOpenDecisionStore((state) => state.readings);
+  const dismissedMessageIds = useDecisionSendStore((state) => state.dismissedMessageIds);
   const target = thread ?? draft;
   if (!target || (thread !== null && thread.archivedAt !== null)) return null;
+  const lastVisitedAt = resolveThreadLastVisitedAt(thread?.lastVisitedAt, localLastVisitedAt);
+  // Snoozed and settled threads were set aside, so their decisions stay quiet.
+  const hasDecision =
+    thread !== null &&
+    thread.settledOverride !== "settled" &&
+    !effectiveSnoozed(thread, { now: view.now }) &&
+    hasOpenDecision(
+      thread,
+      resolveThreadListRowStatus({ ...thread, lastVisitedAt }),
+      decisionReadings,
+      dismissedMessageIds,
+    );
   const current = index === 0 && !view.open.covered;
   const selected = index === view.open.highlight;
   const title = thread?.title ?? (draftText || gt`Unsent draft`);
@@ -419,9 +436,10 @@ function RecentThreadRow(props: {
     thread &&
     resolveSidebarThreadStatus(
       thread,
-      resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt),
+      lastVisitedAt,
       threadWokeAt(thread, { now: view.now }),
       gt,
+      hasDecision,
     );
   const spoken = [
     title,
