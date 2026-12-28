@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
-import { useEffect, useId, useState } from "react";
+import { PencilIcon } from "lucide-react";
+import { useId } from "react";
 
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
@@ -13,12 +14,7 @@ import {
   type DecisionPrompt,
   type DecisionQuestion,
 } from "./decisionOptions";
-import {
-  dismissDecisions,
-  toggleDecisionChoice,
-  useDecisionSendStore,
-  type PendingDecisionSend,
-} from "./decisionSend";
+import { dismissDecisions, toggleDecisionChoice, useDecisionSendStore } from "./decisionSend";
 
 const NO_CHOICES: Readonly<Record<number, DecisionChoice>> = {};
 
@@ -29,7 +25,7 @@ export function ComposerDecisionPanel({
   onComplete,
 }: {
   prompt: DecisionPrompt;
-  /** Starts the countdown that sends this text. */
+  /** Sends this text right away. */
   onSend: (text: string) => void;
   /** Leaves this text in the composer for the user to finish. */
   onComplete: (text: string) => void;
@@ -91,13 +87,14 @@ export function ComposerDecisionPanel({
                   />
                   <Button
                     variant="ghost"
-                    size="xs"
-                    className="h-auto sm:h-auto"
+                    size="icon-sm"
+                    className="self-center"
+                    aria-label={gt`Put this answer in the message box to finish it`}
                     aria-describedby={`${optionId}-${index}`}
                     title={gt`Put this answer in the message box to finish it`}
                     onClick={() => onComplete(option.text)}
                   >
-                    {gt({ context: "verb, finish an answer by hand" })`Complete`}
+                    <PencilIcon aria-hidden="true" />
                   </Button>
                 </li>
               ))}
@@ -268,40 +265,5 @@ function DecisionQuestionChoices({
         </div>
       ) : null}
     </div>
-  );
-}
-
-/** Replaces the options during the countdown; the answer itself is already in the composer. */
-export function ComposerDecisionCountdown({
-  pending,
-  onUndo,
-}: {
-  pending: PendingDecisionSend;
-  onUndo: () => void;
-}) {
-  const gt = useGT();
-  const [now, setNow] = useState(() => Date.now());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks the visible countdown while a decision waits to be sent
-  useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), 200);
-    return () => window.clearInterval(interval);
-  }, []);
-  const seconds = Math.max(1, Math.ceil((pending.sendsAt - now) / 1000));
-  return (
-    <ComposerBanner.Row data-decision-countdown="true">
-      <ComposerBanner.Content>
-        <span className="sr-only" role="status">
-          {gt`Sending your answer. Press Esc to undo.`}
-        </span>
-        <span aria-hidden className="text-sm tabular-nums">
-          {gt`Sending in ${{ seconds }} s`}
-        </span>
-      </ComposerBanner.Content>
-      <ComposerBanner.Actions>
-        <Button size="sm" variant="outline" onClick={onUndo}>
-          {gt({ context: "verb, takes back an answer before it is sent" })`Undo`}
-        </Button>
-      </ComposerBanner.Actions>
-    </ComposerBanner.Row>
   );
 }
