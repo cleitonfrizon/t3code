@@ -1860,14 +1860,14 @@ describe("sidebar open decisions", () => {
       'button[data-sidebar-row="group:active:decisions"]',
     )!;
     await expect.poll(() => row("single")?.textContent).toContain("Decision");
-    expect(row("member-1")!.querySelector(".text-warning-foreground")).toBeNull();
-    expect(row("member-2")!.querySelector(".text-warning-foreground")).not.toBeNull();
+    expect(row("member-1")!.querySelector(".text-pink-600")).toBeNull();
+    expect(row("member-2")!.querySelector(".text-pink-600")).not.toBeNull();
 
     await userEvent.click(heading);
     await expect.poll(() => heading.querySelector(".sr-only")?.textContent).toBe("Decision");
 
     useDecisionSendStore.setState({ dismissedMessageIds: ["reply-2"] });
-    await expect.poll(() => heading.querySelector(".text-warning-foreground")).toBeNull();
+    await expect.poll(() => heading.querySelector(".text-pink-600")).toBeNull();
     expect(row("single")!.textContent).toContain("Decision");
 
     useOpenDecisionStore.setState({

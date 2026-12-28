@@ -748,7 +748,7 @@ export function resolveThreadStatusPresentation(
     return {
       label: gt({ context: "thread status: the last reply asks the user to decide" })`Decision`,
       icon: "decision" as const,
-      className: "text-warning-foreground",
+      className: "text-pink-600 dark:text-pink-400",
     };
   }
   return input.status === "preparing" || input.status === "working"
